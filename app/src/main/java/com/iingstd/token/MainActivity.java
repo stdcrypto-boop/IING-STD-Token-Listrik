@@ -59,7 +59,49 @@ public class MainActivity extends Activity {
       getPreferences(0).edit().putBoolean("requested_prices_v2",true).apply();
     }catch(Exception ignored){}
   }
-  public void onCreate(Bundle b){super.onCreate(b);load();applyRequestedPricesOnce();home();}
+  public void onCreate(Bundle b){super.onCreate(b);load();applyRequestedPricesOnce();home();if(b==null)importShare(getIntent());}
+
+  void importShare(Intent intent){
+    if(intent==null || !Intent.ACTION_SEND.equals(intent.getAction()))return;
+    form();
+    if("text/plain".equals(intent.getType())){
+      CharSequence s=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+      if(s!=null)applyImported(s.toString());else toast("Teks kosong");
+      return;
+    }
+    android.net.Uri uri=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+    if(uri==null){toast("Gambar tidak tersedia");return;}
+    final EditText target=token;
+    final com.google.mlkit.vision.text.TextRecognizer recognizer=com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);
+    try{
+      com.google.mlkit.vision.common.InputImage image=com.google.mlkit.vision.common.InputImage.fromFilePath(this,uri);
+      toast("Membaca struk...");
+      recognizer.process(image).addOnSuccessListener(result->{if(token==target&&target.isShown()&&!isFinishing())applyImported(result.getText());})
+        .addOnFailureListener(e->toast("OCR gagal. Isi data secara manual."))
+        .addOnCompleteListener(t->recognizer.close());
+    }catch(Exception e){recognizer.close();toast("Gambar tidak dapat dibaca");}
+  }
+  String uniqueMatch(String text,String regex){
+    java.util.regex.Matcher m=java.util.regex.Pattern.compile(regex).matcher(text);
+    String value="";
+    while(m.find()){String next=m.group(1).trim();if(!value.isEmpty()&&!value.equals(next))return "";value=next;}
+    return value;
+  }
+  void applyImported(String text){
+    String t=uniqueMatch(text,"(?<![0-9])([0-9]{4}(?:[ \\t-]*[0-9]{4}){4})(?![0-9])").replaceAll("[^0-9]","");
+    if(t.length()==20)token.setText(t);
+    String n=uniqueMatch(text,"(?im)^\\s*(?:nama(?: pelanggan)?|nama pembeli)\\s*[:=]?\\s*([^\\r\\n]+)");
+    String m=uniqueMatch(text,"(?im)^\\s*(?:no\\.?\\s*meter|nomor meter|id\\s*pel(?:anggan)?|id pln)\\s*[:=]?\\s*([0-9]{10,13})(?![0-9])");
+    if(!n.isEmpty())name.setText(n);
+    if(!m.isEmpty()){meter.setText(m);int i=customerIndex(m);if(n.isEmpty()&&i>=0)name.setText(customers.optJSONObject(i).optString("name"));}
+    String a=uniqueMatch(text,"(?im)^\\s*(?:nominal(?: token)?|nilai token|rp token)\\s*[:=]?\\s*(?:Rp\\.?\\s*)?([0-9.]+)(?:,00)?\\s*$").replace(".","");
+    boolean found=false;
+    for(int i=0;i<amounts.length;i++)if(amounts[i].equals(a)){nominal.setSelection(i);found=true;break;}
+    new AlertDialog.Builder(this).setTitle("Periksa hasil impor")
+      .setMessage("Pastikan nama, nomor meter, nominal dan 20 digit token sesuai struk asli sebelum menyimpan atau mencetak."+(found?"":"\nNominal belum terdeteksi. Pilih nominal secara manual.")+(t.length()==20?"":"\nToken belum terdeteksi secara unik. Isi manual."))
+      .setPositiveButton("Periksa",null).show();
+  }
+
   int dp(int v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}
   GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
   LinearLayout panel(){
