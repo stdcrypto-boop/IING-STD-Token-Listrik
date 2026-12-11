@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
     try{
       com.google.mlkit.vision.common.InputImage image=com.google.mlkit.vision.common.InputImage.fromFilePath(this,uri);
       toast("Membaca struk...");
-      recognizer.process(image).addOnSuccessListener(result->{if(token==target&&target.isShown()&&!isFinishing())applyImported(result.getText());})
+      recognizer.process(image).addOnSuccessListener(result->{if(token==target&&target.isShown()&&!isFinishing())applyImported(receiptRows(result));})
         .addOnFailureListener(e->toast("OCR gagal. Isi data secara manual."))
         .addOnCompleteListener(t->recognizer.close());
     }catch(Exception e){recognizer.close();toast("Gambar tidak dapat dibaca");}
@@ -87,14 +87,44 @@ public class MainActivity extends Activity {
     while(m.find()){String next=m.group(1).trim();if(!value.isEmpty()&&!value.equals(next))return "";value=next;}
     return value;
   }
+
+  String receiptRows(com.google.mlkit.vision.text.Text result){
+    java.util.ArrayList<com.google.mlkit.vision.text.Text.Line> lines=new java.util.ArrayList<>();
+    for(com.google.mlkit.vision.text.Text.TextBlock b:result.getTextBlocks())for(com.google.mlkit.vision.text.Text.Line l:b.getLines())if(l.getBoundingBox()!=null)lines.add(l);
+    lines.sort((a,b)->Integer.compare(a.getBoundingBox().centerY(),b.getBoundingBox().centerY()));
+    StringBuilder out=new StringBuilder();
+    while(!lines.isEmpty()){
+      com.google.mlkit.vision.text.Text.Line first=lines.remove(0);
+      android.graphics.Rect r=first.getBoundingBox();
+      java.util.ArrayList<com.google.mlkit.vision.text.Text.Line> row=new java.util.ArrayList<>();row.add(first);
+      for(java.util.Iterator<com.google.mlkit.vision.text.Text.Line> it=lines.iterator();it.hasNext();){
+        com.google.mlkit.vision.text.Text.Line l=it.next();android.graphics.Rect q=l.getBoundingBox();
+        if(Math.abs(q.centerY()-r.centerY())<=Math.max(3,Math.min(r.height(),q.height())/2)){row.add(l);it.remove();}
+      }
+      row.sort((a,b)->Integer.compare(a.getBoundingBox().left,b.getBoundingBox().left));
+      for(com.google.mlkit.vision.text.Text.Line l:row)out.append(l.getText()).append(" ");
+      out.append("\n");
+    }
+    return out.toString();
+  }
+  long receiptMoney(String text,String label){
+    String v=uniqueMatch(text,"(?im)^[ \\t]*"+label+"[ \\t]*[:=]?[ \\t]*(?:Rp\\.?[ \\t]*)?([0-9.]+)(?:,00)?[ \\t]*$");
+    try{return Long.parseLong(v.replace(".",""));}catch(Exception e){return -1;}
+  }
+
   void applyImported(String text){
     String t=uniqueMatch(text,"(?<![0-9])([0-9]{4}(?:[ \\t-]*[0-9]{4}){4})(?![0-9])").replaceAll("[^0-9]","");
     if(t.length()==20)token.setText(t);
-    String n=uniqueMatch(text,"(?im)^\\s*(?:nama(?: pelanggan)?|nama pembeli)\\s*[:=]?\\s*([^\\r\\n]+)");
-    String m=uniqueMatch(text,"(?im)^\\s*(?:no\\.?\\s*meter|nomor meter|id\\s*pel(?:anggan)?|id pln)\\s*[:=]?\\s*([0-9]{10,13})(?![0-9])");
+    String n=uniqueMatch(text,"(?im)^[ \\t]*nama(?: pelanggan)?[ \\t]*[:=]?[ \\t]+([^\\r\\n]+)");
+    String m=uniqueMatch(text,"(?im)^[ \\t]*id[ \\t]*pel(?:anggan)?[ \\t]*[:=]?[ \\t]*([0-9]{10,13})(?![0-9])");
+    if(m.isEmpty())m=uniqueMatch(text,"(?im)^[ \\t]*(?:no\\.?[ \\t]*meter|nomor meter)[ \\t]*[:=]?[ \\t]*([0-9]{10,13})(?![0-9])");
     if(!n.isEmpty())name.setText(n);
     if(!m.isEmpty()){meter.setText(m);int i=customerIndex(m);if(n.isEmpty()&&i>=0)name.setText(customers.optJSONObject(i).optString("name"));}
     String a=uniqueMatch(text,"(?im)^\\s*(?:nominal(?: token)?|nilai token|rp token)\\s*[:=]?\\s*(?:Rp\\.?\\s*)?([0-9.]+)(?:,00)?\\s*$").replace(".","");
+    if(a.isEmpty()){
+      long paid=receiptMoney(text,"RP[ \\t]+BAYAR"),admin=receiptMoney(text,"BIAYA[ \\t]+ADMIN(?:[ \\t]+PAYMENT[ \\t]+CHANNEL)?");
+      if(paid>=0&&admin>=0&&paid>admin)a=String.valueOf(paid-admin);
+    }
     boolean found=false;
     for(int i=0;i<amounts.length;i++)if(amounts[i].equals(a)){nominal.setSelection(i);found=true;break;}
     new AlertDialog.Builder(this).setTitle("Periksa hasil impor")
