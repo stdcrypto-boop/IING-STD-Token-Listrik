@@ -175,11 +175,12 @@ public class MainActivity extends Activity {
     if(customers.length()==0)label("Belum ada pelanggan tersimpan.",16);
     for(int i=0;i<customers.length();i++){
       final int index=i;JSONObject o=customers.optJSONObject(i);if(o==null)continue;
-      button("👤 "+o.optString("name")+"\\n"+o.optString("meter"),()->new AlertDialog.Builder(this).setTitle(o.optString("name"))
-        .setItems(new String[]{"Gunakan untuk transaksi","Edit pelanggan","Hapus pelanggan"},(d,which)->{
+      button("👤 "+o.optString("name")+"\n"+o.optString("meter"),()->new AlertDialog.Builder(this).setTitle(o.optString("name"))
+        .setItems(new String[]{"Gunakan untuk transaksi","Salin Nomor Pelanggan","Edit pelanggan","Hapus pelanggan"},(d,which)->{
           if(which==0){form();name.setText(o.optString("name"));meter.setText(o.optString("meter"));}
-          if(which==1)editCustomer(index,true);
-          if(which==2)new AlertDialog.Builder(this).setTitle("Hapus pelanggan?")
+          if(which==1){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nomor pelanggan PLN",o.optString("meter")));toast("Nomor pelanggan disalin");}
+          if(which==2)editCustomer(index,true);
+          if(which==3)new AlertDialog.Builder(this).setTitle("Hapus pelanggan?")
             .setMessage("Hanya menghapus dari daftar pelanggan. Riwayat transaksi tetap tersimpan.")
             .setPositiveButton("Hapus",(dialog,w)->{deleteCustomer(index);customerPage();})
             .setNegativeButton("Batal",null).show();
