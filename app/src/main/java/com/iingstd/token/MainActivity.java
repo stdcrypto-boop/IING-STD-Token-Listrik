@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
+import org.xmlpull.v1.XmlPullParser;
 import java.io.OutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
@@ -149,7 +150,7 @@ public class MainActivity extends Activity {
   void restoreData(){
     Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
     intent.addCategory(Intent.CATEGORY_OPENABLE);
-    intent.setType("application/json");
+    intent.setType("*/*");
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     try{startActivityForResult(intent,REQ_RESTORE_DATA);}
     catch(Exception e){toast("Tidak bisa membuka file backup");}
@@ -219,7 +220,9 @@ public class MainActivity extends Activity {
           buffer.write(chunk,0,count);
         }
       }
-      JSONObject backup=new JSONObject(new String(buffer.toByteArray(),"UTF-8"));
+      String raw=new String(buffer.toByteArray(),"UTF-8").trim();
+      if(raw.startsWith("<map")){restoreXmlBackup(raw);return;}
+      JSONObject backup=new JSONObject(raw);
       if(!"IING_STD_TOKEN_BACKUP".equals(backup.optString("format"))||
          backup.optInt("version",-1)!=1||
          !"com.iingstd.token".equals(backup.optString("application_id")))
@@ -251,6 +254,47 @@ public class MainActivity extends Activity {
       home();
       toast("Restore berhasil. Data aplikasi sudah dipulihkan.");
     }catch(Exception e){toast("Restore gagal. Data lama tidak diubah: "+(e.getMessage()==null?"file tidak valid":e.getMessage()));}
+  }
+
+  void restoreXmlBackup(String xml) throws Exception {
+    XmlPullParser parser=android.util.Xml.newPullParser();
+    parser.setInput(new java.io.StringReader(xml));
+    android.content.SharedPreferences.Editor editor=getPreferences(0).edit().clear();
+    int event;
+    boolean rootFound=false;
+    while((event=parser.next())!=XmlPullParser.END_DOCUMENT){
+      if(event==XmlPullParser.START_TAG){
+        String tag=parser.getName();
+        if("map".equals(tag)){rootFound=true;continue;}
+        if(!rootFound)throw new Exception("Struktur XML bukan SharedPreferences");
+        String key=parser.getAttributeValue(null,"name");
+        if(key==null)throw new Exception("Nama data XML tidak ada");
+        if("string".equals(tag)){
+          editor.putString(key,parser.nextText());
+        }else if("boolean".equals(tag)){
+          String value=parser.getAttributeValue(null,"value");
+          if(!"true".equals(value)&&!"false".equals(value))throw new Exception("Nilai boolean XML rusak");
+          editor.putBoolean(key,Boolean.parseBoolean(value));
+        }else if("int".equals(tag)){
+          editor.putInt(key,Integer.parseInt(parser.getAttributeValue(null,"value")));
+        }else if("long".equals(tag)){
+          editor.putLong(key,Long.parseLong(parser.getAttributeValue(null,"value")));
+        }else if("float".equals(tag)){
+          editor.putFloat(key,Float.parseFloat(parser.getAttributeValue(null,"value")));
+        }else if("set".equals(tag)){
+          HashSet<String> set=new HashSet<>();
+          int depth=parser.getDepth();
+          while((event=parser.next())!=XmlPullParser.END_DOCUMENT){
+            if(event==XmlPullParser.END_TAG&&parser.getDepth()==depth)break;
+            if(event==XmlPullParser.START_TAG&&"string".equals(parser.getName()))set.add(parser.nextText());
+          }
+          editor.putStringSet(key,set);
+        }else throw new Exception("Tipe XML tidak didukung: "+tag);
+      }
+    }
+    if(!rootFound)throw new Exception("File XML tidak memiliki elemen map");
+    if(!editor.commit())throw new Exception("Android gagal menyimpan data hasil pemulihan");
+    load();home();toast("Restore XML berhasil. Data aplikasi sudah dipulihkan.");
   }
 
   int dp(int v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}
