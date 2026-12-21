@@ -17,6 +17,8 @@ import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
@@ -132,6 +134,125 @@ public class MainActivity extends Activity {
       .setPositiveButton("Periksa",null).show();
   }
 
+  static final int REQ_BACKUP_DATA=7101;
+  static final int REQ_RESTORE_DATA=7102;
+
+  void backupData(){
+    Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    intent.setType("application/json");
+    intent.putExtra(Intent.EXTRA_TITLE,"IING-STD-Backup-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(new Date())+".json");
+    try{startActivityForResult(intent,REQ_BACKUP_DATA);}
+    catch(Exception e){toast("Tidak bisa membuka penyimpanan untuk backup");}
+  }
+
+  void restoreData(){
+    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    intent.setType("application/json");
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try{startActivityForResult(intent,REQ_RESTORE_DATA);}
+    catch(Exception e){toast("Tidak bisa membuka file backup");}
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode,int resultCode,Intent data){
+    super.onActivityResult(requestCode,resultCode,data);
+    if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+    if(requestCode==REQ_BACKUP_DATA)writeBackup(data.getData());
+    else if(requestCode==REQ_RESTORE_DATA)confirmRestore(data.getData());
+  }
+
+  void writeBackup(android.net.Uri uri){
+    try{
+      android.content.SharedPreferences prefs=getPreferences(0);
+      JSONObject backup=new JSONObject();
+      backup.put("format","IING_STD_TOKEN_BACKUP");
+      backup.put("version",1);
+      backup.put("application_id","com.iingstd.token");
+      backup.put("created_at",new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ",Locale.US).format(new Date()));
+      JSONObject values=new JSONObject();
+      for(Map.Entry<String,?> entry:prefs.getAll().entrySet()){
+        Object value=entry.getValue();
+        JSONObject item=new JSONObject();
+        if(value instanceof String){item.put("type","string");item.put("value",value);}
+        else if(value instanceof Boolean){item.put("type","boolean");item.put("value",value);}
+        else if(value instanceof Integer){item.put("type","int");item.put("value",value);}
+        else if(value instanceof Long){item.put("type","long");item.put("value",value);}
+        else if(value instanceof Float){item.put("type","float");item.put("value",value);}
+        else if(value instanceof Set){
+          JSONArray array=new JSONArray();
+          for(Object part:(Set<?>)value){
+            if(!(part instanceof String))throw new Exception("Tipe data pengaturan tidak didukung");
+            array.put(part);
+          }
+          item.put("type","string_set");item.put("value",array);
+        }else{throw new Exception("Ada tipe data yang belum didukung: "+entry.getKey());}
+        values.put(entry.getKey(),item);
+      }
+      backup.put("preferences",values);
+      try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+        if(out==null)throw new Exception("File tujuan tidak bisa dibuka");
+        out.write(backup.toString(2).getBytes("UTF-8"));
+        out.flush();
+      }
+      toast("Backup berhasil disimpan. Jangan hapus file ini.");
+    }catch(Exception e){toast("Backup gagal: "+(e.getMessage()==null?"kesalahan file":e.getMessage()));}
+  }
+
+  void confirmRestore(android.net.Uri uri){
+    new AlertDialog.Builder(this).setTitle("Pulihkan data aplikasi?")
+      .setMessage("Data dan pengaturan yang sekarang tersimpan akan diganti dengan isi file backup. Pastikan file yang dipilih benar. Sebaiknya buat backup terbaru terlebih dahulu.")
+      .setPositiveButton("Pulihkan",(d,w)->readBackup(uri))
+      .setNegativeButton("Batal",null).show();
+  }
+
+  void readBackup(android.net.Uri uri){
+    try{
+      ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+      try(InputStream in=getContentResolver().openInputStream(uri)){
+        if(in==null)throw new Exception("File tidak bisa dibuka");
+        byte[] chunk=new byte[8192];int count;int total=0;
+        while((count=in.read(chunk))!=-1){
+          total+=count;
+          if(total>20*1024*1024)throw new Exception("Ukuran file backup terlalu besar");
+          buffer.write(chunk,0,count);
+        }
+      }
+      JSONObject backup=new JSONObject(new String(buffer.toByteArray(),"UTF-8"));
+      if(!"IING_STD_TOKEN_BACKUP".equals(backup.optString("format"))||
+         backup.optInt("version",-1)!=1||
+         !"com.iingstd.token".equals(backup.optString("application_id")))
+        throw new Exception("File bukan backup IING STD yang didukung");
+      JSONObject values=backup.optJSONObject("preferences");
+      if(values==null)throw new Exception("Isi file backup tidak lengkap");
+
+      android.content.SharedPreferences.Editor editor=getPreferences(0).edit().clear();
+      Iterator<String> keys=values.keys();
+      while(keys.hasNext()){
+        String key=keys.next();
+        JSONObject item=values.optJSONObject(key);
+        if(item==null||!item.has("value"))throw new Exception("Data backup rusak pada "+key);
+        String type=item.optString("type");
+        Object value=item.opt("value");
+        if("string".equals(type)&&value instanceof String)editor.putString(key,(String)value);
+        else if("boolean".equals(type)&&value instanceof Boolean)editor.putBoolean(key,(Boolean)value);
+        else if("int".equals(type)&&value instanceof Number)editor.putInt(key,((Number)value).intValue());
+        else if("long".equals(type)&&value instanceof Number)editor.putLong(key,((Number)value).longValue());
+        else if("float".equals(type)&&value instanceof Number)editor.putFloat(key,((Number)value).floatValue());
+        else if("string_set".equals(type)&&value instanceof JSONArray){
+          JSONArray array=(JSONArray)value;HashSet<String> set=new HashSet<>();
+          for(int i=0;i<array.length();i++){Object part=array.get(i);if(!(part instanceof String))throw new Exception("Daftar pengaturan backup rusak");set.add((String)part);}
+          editor.putStringSet(key,set);
+        }else throw new Exception("Format data backup tidak cocok pada "+key);
+      }
+      if(!editor.commit())throw new Exception("Android gagal menyimpan data hasil pemulihan");
+      load();
+      home();
+      toast("Restore berhasil. Data aplikasi sudah dipulihkan.");
+    }catch(Exception e){toast("Restore gagal. Data lama tidak diubah: "+(e.getMessage()==null?"file tidak valid":e.getMessage()));}
+  }
+
   int dp(int v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}
   GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
   LinearLayout panel(){
@@ -157,7 +278,7 @@ public class MainActivity extends Activity {
     TextView brand=new TextView(this);brand.setText("⚡ IING STD");brand.setTextColor(Color.WHITE);brand.setTextSize(29);brand.setLetterSpacing(0.07f);brand.setTypeface(Typeface.create("sans-serif-black",Typeface.BOLD));banner.addView(brand);
     TextView subtitle=new TextView(this);subtitle.setText(title);subtitle.setTextColor(Color.rgb(209,250,229));subtitle.setTextSize(17);subtitle.setPadding(0,dp(4),0,0);banner.addView(subtitle);
   }
-  void home(){panel();header("Token Listrik");button("＋ Transaksi Baru",()->form());button("👥 Daftar Pelanggan",()->customerPage());button("🖨 Ganti Printer Bluetooth",()->printerSettings());button("☰ Daftar Harga",()->pricePage());button("◷ Riwayat Transaksi",()->history());label("Data disimpan offline di HP. Nama dan nomor meter pelanggan dapat dipakai kembali.",15);}
+  void home(){panel();header("Token Listrik");button("＋ Transaksi Baru",()->form());button("👥 Daftar Pelanggan",()->customerPage());button("🖨 Ganti Printer Bluetooth",()->printerSettings());button("☰ Daftar Harga",()->pricePage());button("◷ Riwayat Transaksi",()->history());button("⬇ Backup Data",()->backupData());button("⬆ Restore Data",()->restoreData());label("Data disimpan offline di HP. Backup tersimpan di lokasi yang Kakak pilih.",15);}
   void form(){panel();header("Catat Token Listrik");label("Nama pelanggan",16);name=field("Nama pelanggan",1);label("Nomor meter / ID PLN",16);meter=field("Nomor meter",2);label("Pilih nominal token",16);
     nominal=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Rp5.000","Rp10.000","Rp15.000","Rp20.000","Rp50.000","Rp100.000","Rp200.000","Rp500.000","Rp1.000.000"});nominal.setAdapter(adapter);root.addView(nominal);
     priceText=label("",20);nominal.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){priceText.setText("Harga jual: "+money(getPrice(amounts[pos])));}});
