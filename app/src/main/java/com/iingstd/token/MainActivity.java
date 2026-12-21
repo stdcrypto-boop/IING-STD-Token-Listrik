@@ -280,6 +280,12 @@ public class MainActivity extends Activity {
         styledLine(out,n,0x18,0);
       } else if(line.equals("TOKEN:")){
         styledLine(out,"NOMOR TOKEN PLN",0x08,1);
+      } else if(line.startsWith("No Meter: ") ||
+                line.startsWith("Nominal: ") ||
+                line.startsWith("Harga: ") ||
+                line.startsWith("Tanggal: ")){
+        // Bold only; keep the original font size and left alignment.
+        styledLine(out,line,0x08,0);
       } else if(line.matches("[0-9]{20}")){
         // Double-width, double-height, bold token digits with four-digit groups.
         // Two groups (9 characters including space) fit 58mm at double width.
